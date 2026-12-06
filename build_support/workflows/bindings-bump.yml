@@ -1,0 +1,60 @@
+# Open a pull request when PySide6 releases a version bindings.toml does not cover yet.
+# Part of the bec_binding_tools kit: `bbt vendor` copies it here. Change the kit, not this copy.
+#
+# A new minor series (or a new patch under pin = "patch") is added to qt.versions and gets new
+# wheels; a new patch under pin = "minor" goes to qt.tested-with, and CI checks the series' wheel
+# against it (abi-check and tests) instead of rebuilding. A person merges the pull request.
+name: Binding PySide6 bump
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write  # start the wheels workflow on the branch
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bump:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: New PySide6 releases
+        id: updates
+        run: python build_support/bbt.py check-updates --write --summary "$RUNNER_TEMP/body.md"
+      - name: Open or update the pull request
+        if: steps.updates.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "build: support ${{ steps.updates.outputs.title }}"
+        run: |
+          branch=bindings/pyside-bump
+          if git fetch -q origin "$branch" 2>/dev/null && git diff --quiet FETCH_HEAD -- bindings.toml
+          then
+            echo "$branch already proposes these versions"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "$TITLE"
+          git push --force origin "$branch"
+          open=$(gh pr list --head "$branch" --state open --json number --jq length)
+          if [ "$open" = 0 ]; then
+            gh pr create --head "$branch" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr edit "$branch" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          gh workflow run bindings-wheels.yml --ref "$branch"
