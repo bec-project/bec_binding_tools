@@ -1,0 +1,26 @@
+# The kit's example binding: a small Qt Core library and its Python module. The kit's CI builds
+# it, so every change to the kit is built, audited and tested once before a binding repo sees it.
+
+[package]
+name = "bbt-example"
+import = "bbt_example"
+version = "0.1"
+pin = "patch"
+pyside = ["PySide6-Essentials"]
+
+[qt]
+versions = ["6.12.1"]
+modules = ["Core"]
+tested-with = []
+
+[platforms]
+linux = ["x86_64"]
+macos = ["arm64"]
+
+[test]
+command = "python -m pytest -q -p no:cacheprovider tests"
+requires = ["pytest"]
+pythons = ["3.11", "3.14"]
+
+[publish]
+target = "none"

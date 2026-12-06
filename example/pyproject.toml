@@ -1,0 +1,20 @@
+[build-system]
+requires = ["scikit-build-core>=1.1"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "bbt-example"
+dynamic = ["version", "dependencies"]
+description = "Example binding of the bec_binding_tools kit"
+requires-python = ">=3.11"
+
+[[tool.dynamic-metadata]]
+provider = { path = "build_support", module = "pyside_binding_metadata" }
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.22"
+cmake.build-type = "Release"
+build-dir = "build/{wheel_tag}"
+wheel.py-api = "cp311"
+wheel.packages = []
