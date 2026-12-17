@@ -671,7 +671,7 @@ def build_manylinux(config: dict, version: str, out: Path) -> int:
             # GL, EGL, xkbcommon, fontconfig: Qt6Gui's CMake files and the stub generator
             "dnf install -y clang libxslt mesa-libGL-devel mesa-libEGL-devel libxkbcommon-devel "
             "fontconfig && "
-            f"pipx run aqtinstall install-qt linux desktop {version} {modules} --outputdir {kit} && "
+            f"pipx run --spec aqtinstall aqt install-qt linux desktop {version} {modules} --outputdir {kit} && "
             # the environment below is read before this runs: give the kit a fixed path
             f"ln -sfn \"$(ls -d {kit}/{version}/* | head -1)\" {kit}/qt"
         ),
