@@ -26,6 +26,17 @@ file(STRINGS "${PYSIDE_BINDING_KIT_DIR}/__init__.py" _pyside_kit_line
 string(REGEX REPLACE "^__version__ = \"([^\"]+)\".*" "\\1" PYSIDE_BINDING_KIT_VERSION
     "${_pyside_kit_line}")
 
+# Link only the libraries a binary uses. Qt6::Gui's link interface names libOpenGL and libGLX
+# (GLVND), which the module and most bundled libraries never call and which are not manylinux
+# system libraries. Sub-builds get these flags through pyside_binding_subbuild_cache().
+if(UNIX AND NOT APPLE)
+    foreach(_pyside_kind EXE SHARED MODULE)
+        if(NOT CMAKE_${_pyside_kind}_LINKER_FLAGS MATCHES "--as-needed")
+            string(PREPEND CMAKE_${_pyside_kind}_LINKER_FLAGS "-Wl,--as-needed ")
+        endif()
+    endforeach()
+endif()
+
 # How closely the Qt kit must match the PySide6 version:
 # patch: the kit has the PySide6 version (needed for private Qt API such as QRhi).
 # minor: the kit is of the same minor series (enough for public Qt API, which Qt keeps binary
