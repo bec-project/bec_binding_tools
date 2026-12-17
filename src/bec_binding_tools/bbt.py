@@ -675,8 +675,10 @@ def build_manylinux(config: dict, version: str, out: Path) -> int:
             # the environment below is read before this runs: give the kit a fixed path
             f"ln -sfn \"$(ls -d {kit}/{version}/* | head -1)\" {kit}/qt"
         ),
+        # CLANG_INSTALL_DIR: shiboken 6.10 finds clang's built-in headers (stddef.h) only through
+        # it, LLVM_INSTALL_DIR or llvm-config; the dnf clang keeps them in /usr/lib/clang/<major>
         "CIBW_ENVIRONMENT_LINUX": (
-            f"CMAKE_PREFIX_PATH={kit}/qt BBT_PYSIDE_VERSION={version} "
+            f"CMAKE_PREFIX_PATH={kit}/qt BBT_PYSIDE_VERSION={version} CLANG_INSTALL_DIR=/usr "
             f"QT_QPA_PLATFORM=offscreen{links}"
         ),
         # Qt, libpyside and libshiboken come from the PySide6 wheels: retag, graft nothing.
