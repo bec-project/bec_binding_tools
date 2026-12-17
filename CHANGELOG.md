@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v0.2.2 (2026-12-17)
+
+### Bug Fixes
+
+- Link with --as-needed so Linux wheels need no unused GL libraries
+  ([`4620f35`](https://github.com/bec-project/bec_binding_tools/commit/4620f3560df9a53a80c8c8e7672f0570d131caeb))
+
+
 ## v0.2.1 (2026-12-17)
 
 ### Bug Fixes
