@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=1.1"]
+requires = ["scikit-build-core>=1.2", "bec-binding-tools~=0.2.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -9,7 +9,7 @@ description = "Example binding of the bec_binding_tools kit"
 requires-python = ">=3.11"
 
 [[tool.dynamic-metadata]]
-provider = { path = "build_support", module = "pyside_binding_metadata" }
+provider = "bec-binding-tools"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"

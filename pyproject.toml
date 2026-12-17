@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bec-binding-tools"
+dynamic = ["version"]
+description = "Build, audit and test PySide6 (Shiboken6) binding wheels"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Topic :: Software Development :: Build Tools",
+]
+
+[project.urls]
+Source = "https://github.com/bec-project/bec_binding_tools"
+
+[project.scripts]
+bbt = "bec_binding_tools.bbt:main"
+
+# scikit-build-core adds the package's cmake/ to CMAKE_MODULE_PATH: include(PySideBinding)
+[project.entry-points."cmake.module"]
+bec_binding_tools = "bec_binding_tools.cmake"
+
+# scikit-build-core 1.2+: provider = "bec-binding-tools" in a binding's [[tool.dynamic-metadata]]
+[project.entry-points."dynamic_metadata.provider"]
+bec-binding-tools = "bec_binding_tools.metadata"
+
+[tool.hatch.version]
+path = "src/bec_binding_tools/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bec_binding_tools"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "LICENSE"]

@@ -1,9 +1,9 @@
 # PySideBinding.cmake: pyside_add_binding() builds a Shiboken6 binding module for a PySide6 wheel.
 #
-# Part of bec_binding_tools, vendored into each binding repo as build_support/. Change the kit,
-# not the copy: `python build_support/bbt.py vendor --check` reports local edits.
+# Part of bec_binding_tools. A binding lists `bec-binding-tools` in build-system.requires;
+# scikit-build-core then puts this directory on CMAKE_MODULE_PATH:
 #
-#   include(build_support/PySideBinding.cmake)
+#   include(PySideBinding)
 #   find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 #   pyside_add_binding(<target> PACKAGE ... HEADER ... TYPESYSTEM ... QT_MODULES ...)
 #
@@ -19,10 +19,12 @@ if(CMAKE_VERSION VERSION_LESS 3.22)
     message(FATAL_ERROR "PySideBinding.cmake needs CMake 3.22 or newer, found ${CMAKE_VERSION}")
 endif()
 
-set(PYSIDE_BINDING_KIT_DIR "${CMAKE_CURRENT_LIST_DIR}")
-file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/KIT_VERSION" _pyside_kit_line
-    REGEX "^version = " LIMIT_COUNT 1)
-string(REPLACE "version = " "" PYSIDE_BINDING_KIT_VERSION "${_pyside_kit_line}")
+# The package directory: generate.py, stubs.py and fixups/ sit next to cmake/.
+get_filename_component(PYSIDE_BINDING_KIT_DIR "${CMAKE_CURRENT_LIST_DIR}" DIRECTORY)
+file(STRINGS "${PYSIDE_BINDING_KIT_DIR}/__init__.py" _pyside_kit_line
+    REGEX "^__version__ = " LIMIT_COUNT 1)
+string(REGEX REPLACE "^__version__ = \"([^\"]+)\".*" "\\1" PYSIDE_BINDING_KIT_VERSION
+    "${_pyside_kit_line}")
 
 # How closely the Qt kit must match the PySide6 version:
 # patch: the kit has the PySide6 version (needed for private Qt API such as QRhi).
@@ -46,7 +48,7 @@ find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
 # Ask the interpreter that runs the build where the wheels are. Under build isolation a python3
 # from PATH is another interpreter with other (or no) PySide6.
 execute_process(
-    COMMAND "${Python_EXECUTABLE}" "${PYSIDE_BINDING_KIT_DIR}/pyside_binding_generate.py" locate
+    COMMAND "${Python_EXECUTABLE}" "${PYSIDE_BINDING_KIT_DIR}/generate.py" locate
     OUTPUT_VARIABLE _pyside_locate
     ERROR_VARIABLE _pyside_locate_error
     RESULT_VARIABLE _pyside_locate_rc
@@ -171,7 +173,7 @@ function(_pyside_check_qt_kit)
         message(FATAL_ERROR
             "The Qt kit ${Qt6_VERSION} (${Qt6_DIR}) does not match PySide6 ${PYSIDE_VERSION} "
             "(PYSIDE_KIT_MATCH=${PYSIDE_KIT_MATCH}). Put the kit of that Qt version first in "
-            "CMAKE_PREFIX_PATH, e.g. with `python build_support/bbt.py kit ${PYSIDE_VERSION}`.")
+            "CMAKE_PREFIX_PATH, e.g. with `bbt kit ${PYSIDE_VERSION}`.")
     endif()
 endfunction()
 
@@ -190,13 +192,16 @@ endfunction()
 #     [BUNDLE <shared library targets or files>]  shipped next to the module
 #     [DATA <files or directories>]      shipped next to the module
 #     [DEPENDS <files>]                  regenerate when they change (the wrapped headers)
-#     [POST_GENERATE <fix-ups>]          names in build_support/fixups or script paths; each
+#     [POST_GENERATE <fix-ups>]          names of the kit's fixups/ or script paths; each
 #                                        gets the generated package directory
 #     [SHIBOKEN_OPTIONS <options>]       extra shiboken options
 #     [FORCE_INCLUDE <header>]           included first in every generated source
-#     [STUBS])                           write <module>.pyi at install time
+#     [STUBS]                            write <module>.pyi at install time
+#     [FULL_PYTHON_API])                 build without Py_LIMITED_API, as <module>.cpython-3XY-...so,
+#                                        for glue code that needs the full Python C API; the wheel
+#                                        is then per Python (abi3 = false in bindings.toml)
 function(pyside_add_binding target)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "STUBS"
+    cmake_parse_arguments(PARSE_ARGV 1 arg "STUBS;FULL_PYTHON_API"
         "PACKAGE;HEADER;TYPESYSTEM;INSTALL_DIR;FORCE_INCLUDE"
         "QT_MODULES;WRAPPERS;INCLUDE_DIRS;LINK;BUNDLE;DATA;DEPENDS;POST_GENERATE;SHIBOKEN_OPTIONS")
     if(arg_UNPARSED_ARGUMENTS)
@@ -294,7 +299,7 @@ function(pyside_add_binding target)
             get_filename_component(script "${fixup}" ABSOLUTE)
             if(NOT EXISTS "${script}")
                 message(FATAL_ERROR "pyside_add_binding(${target}): no fix-up ${fixup} "
-                    "(neither build_support/fixups/${fixup}.py nor a script path)")
+                    "(neither a fix-up of the kit nor a script path)")
             endif()
         endif()
         list(APPEND fixup_scripts "${script}")
@@ -347,7 +352,7 @@ function(pyside_add_binding target)
     # Only a changed configuration regenerates the wrappers.
     file(COPY_FILE "${config_file}.tmp" "${config_file}" ONLY_IF_DIFFERENT)
 
-    set(generator "${PYSIDE_BINDING_KIT_DIR}/pyside_binding_generate.py")
+    set(generator "${PYSIDE_BINDING_KIT_DIR}/generate.py")
     set(sources "${package_dir}/${module_lower}_module_wrapper.cpp")
     if(arg_WRAPPERS)
         foreach(wrapper IN LISTS arg_WRAPPERS)
@@ -395,6 +400,13 @@ function(pyside_add_binding target)
         get_filename_component(force_include "${arg_FORCE_INCLUDE}" ABSOLUTE)
         target_compile_options(${target} PRIVATE "SHELL:-include \"${force_include}\"")
     endif()
+    if(arg_FULL_PYTHON_API)
+        # libshiboken's targets define Py_LIMITED_API; compile options come after the definitions.
+        target_compile_options(${target} PRIVATE "-UPy_LIMITED_API")
+        set(module_suffix ".${Python_SOABI}.so")  # e.g. .cpython-313-x86_64-linux-gnu.so
+    else()
+        set(module_suffix ".abi3.so")
+    endif()
     # Generated code warns a lot; shiboken's own warnings go to the binding report.
     target_compile_options(${target} PRIVATE -w)
 
@@ -415,7 +427,7 @@ function(pyside_add_binding target)
     set_target_properties(${target} PROPERTIES
         PREFIX ""
         OUTPUT_NAME "${module_name}"
-        SUFFIX ".abi3.so"
+        SUFFIX "${module_suffix}"
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "${rpath}")
 
@@ -460,7 +472,7 @@ function(pyside_add_binding target)
         string(REPLACE ";" "," preload "${arg_QT_MODULES}")
         install(CODE "
             execute_process(
-                COMMAND \"${Python_EXECUTABLE}\" \"${PYSIDE_BINDING_KIT_DIR}/pyside_binding_stubs.py\"
+                COMMAND \"${Python_EXECUTABLE}\" \"${PYSIDE_BINDING_KIT_DIR}/stubs.py\"
                     --package \"${arg_PACKAGE}\"
                     --dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${install_dir}\"
                     --preload \"${preload}\"
