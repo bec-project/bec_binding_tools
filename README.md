@@ -5,22 +5,22 @@ itself in `bindings.toml`, calls one CMake function, and gets the same wheel lay
 every other binding. A new PySide6 release becomes a pull request that CI checks, instead of a manual edit of
 CI files.
 
-The kit is vendored, not installed: `bbt vendor --from <kit checkout>` copies it into a binding repository as
-`build_support/` and `.github/workflows/bindings-*.yml`, and `build_support/KIT_VERSION` records the kit release
-and the hash of every file. Change the kit here and vendor it again; `bbt vendor --check` (run by CI) reports
-copies that were edited in place.
+The kit is a Python package, `bec-binding-tools` on PyPI, and two reusable GitHub workflows. A binding
+repository lists the package in `build-system.requires` and calls the workflows; it holds no copy of the kit.
 
 ## What is in it
 
+The package `bec_binding_tools` (in `src/`):
+
 | File | Role |
 |---|---|
-| `build_support/PySideBinding.cmake` | `pyside_add_binding()`: runs shiboken, compiles the module, installs it with its libraries, data, stub and RPATHs into the wheel; `pyside_binding_subbuild_cache()` for libraries built with ExternalProject |
-| `build_support/pyside_binding_generate.py` | finds the PySide6 wheels, runs shiboken and the fix-ups, writes `<module>.binding.json` (versions, wrappers, shiboken warnings, what each fix-up changed) |
-| `build_support/pyside_binding_stubs.py` | writes `<module>.pyi` with PySide6's own stub generator |
-| `build_support/pyside_binding_metadata.py` | scikit-build-core metadata provider: wheel version and requirements from `bindings.toml` and the PySide6 of the build |
-| `build_support/bbt.py` | the command line: kit, build, sdist, audit, test, abi-check, report, check-updates, matrix, vendor |
-| `build_support/fixups/` | shared fix-ups for shiboken output, run with `POST_GENERATE` |
-| `build_support/workflows/` | `bindings-wheels.yml` (build, audit, test, publish) and `bindings-bump.yml` (daily PySide6 check) |
+| `cmake/PySideBinding.cmake` | `pyside_add_binding()`: runs shiboken, compiles the module, installs it with its libraries, data, stub and RPATHs into the wheel; `pyside_binding_subbuild_cache()` for libraries built with ExternalProject |
+| `generate.py` | finds the PySide6 wheels, runs shiboken and the fix-ups, writes `<module>.binding.json` (versions, wrappers, shiboken warnings, what each fix-up changed) |
+| `stubs.py` | writes `<module>.pyi` with PySide6's own stub generator |
+| `metadata.py` | scikit-build-core metadata provider: wheel version and requirements from `bindings.toml` and the PySide6 of the build |
+| `bbt.py` | the `bbt` command: kit, build, sdist, audit, test, abi-check, report, check-updates, matrix |
+| `fixups/` | shared fix-ups for shiboken output, run with `POST_GENERATE` |
+| `.github/workflows/wheels.yml`, `bump.yml` | reusable workflows: build, audit and test; the daily PySide6 check |
 | `example/` | a small binding the kit's CI builds, audits and tests on Linux and macOS |
 
 Everything is Python 3.11+ standard library and CMake 3.22+; builds and test environments use
@@ -30,17 +30,16 @@ Everything is Python 3.11+ standard library and CMake 3.22+; builds and test env
 
 ```
 bindings.toml          what to build: versions, pin policy, platforms, tests, publishing
-pyproject.toml         static; version and dependencies come from the metadata provider
-CMakeLists.txt         include(build_support/PySideBinding.cmake), then pyside_add_binding()
-build_support/         the vendored kit
-.github/workflows/     the vendored workflows
+pyproject.toml         static; requires bec-binding-tools; version and dependencies from its provider
+CMakeLists.txt         include(PySideBinding), then pyside_add_binding()
+.github/workflows/     two short callers of the kit's workflows
 ```
 
 `pyproject.toml`:
 
 ```toml
 [build-system]
-requires = ["scikit-build-core>=1.1"]
+requires = ["scikit-build-core>=1.2", "bec-binding-tools~=0.2.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -49,7 +48,7 @@ dynamic = ["version", "dependencies"]
 requires-python = ">=3.11"
 
 [[tool.dynamic-metadata]]
-provider = { path = "build_support", module = "pyside_binding_metadata" }
+provider = "bec-binding-tools"
 
 [tool.scikit-build]
 wheel.py-api = "cp311"   # one abi3 wheel per platform
@@ -59,14 +58,14 @@ wheel.packages = []      # everything comes from the CMake install
 `CMakeLists.txt`:
 
 ```cmake
-include(build_support/PySideBinding.cmake)
+include(PySideBinding)   # scikit-build-core finds it in the bec-binding-tools package
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 pyside_add_binding(pyside6_qtermwidget
     PACKAGE pyside6_qtermwidget  HEADER src/bindings.h  TYPESYSTEM src/typesystem.xml
     QT_MODULES Core Gui Widgets  LINK qtermwidget6  BUNDLE qtermwidget6  STUBS)
 ```
 
-The arguments are documented at `pyside_add_binding()` in `PySideBinding.cmake`. Shiboken, libshiboken and
+The arguments are documented at `pyside_add_binding()` in `cmake/PySideBinding.cmake`. Shiboken, libshiboken and
 libpyside come from the CMake packages in the PySide6, shiboken6 and shiboken6-generator wheels (6.10 or newer);
 the Qt kit (C++ headers) comes from `CMAKE_PREFIX_PATH`. At run time the module loads the Qt of the installed
 PySide6 wheels, never the kit's.
@@ -85,6 +84,7 @@ requires = []                    # more runtime requirements
 versions = ["6.10.3", "6.11.0", "6.12.0"]  # PySide6 versions that get wheels
 modules = ["Core", "Gui", "Widgets"]
 tested-with = ["6.11.1", "6.12.1"]         # later patches the wheels are verified with
+aqt-modules = []                           # extra Qt modules for aqt kits, e.g. "qtcanvaspainter>=6.12"
 
 [platforms]
 linux = ["x86_64"]
@@ -112,7 +112,8 @@ PySide6 promises binary compatibility only within a minor series, and only for p
 
 ## bbt
 
-Run it from the binding repository: `python build_support/bbt.py <command>`.
+`pip install bec-binding-tools` (or `uvx --from bec-binding-tools bbt <command>`), then run `bbt <command>` in the
+binding repository.
 
 | Command | What it does |
 |---|---|
@@ -125,19 +126,72 @@ Run it from the binding repository: `python build_support/bbt.py <command>`.
 | `report [OLD] NEW [--baseline pypi]` | Markdown: versions, shiboken warnings that came or went, fix-ups that changed nothing, requirement, tag and file changes, the `.pyi` diff |
 | `check-updates [--write] [--summary FILE]` | PySide6 releases on PyPI that `bindings.toml` does not cover, sorted into "build" and "verify" |
 | `matrix [--changed-from REF]` | the CI matrix; when only `qt.versions`/`qt.tested-with` changed since REF, only the new entries |
-| `vendor --from KIT \| --check \| --stamp` | copy the kit in, check the copy, or (here) restamp `KIT_VERSION` |
 
 ## CI
 
-`bindings-wheels.yml` runs on pushes to main, pull requests and dispatch: plan (vendor check, matrix), then per
-version and platform build, audit, test, abi-check of the tested later patches and a report against the newest
-published wheel, all in the job summary; sdists; on main, publishing with `skip-existing`.
+The binding repository calls the kit's workflows at the tag of the kit version it requires:
 
-`bindings-bump.yml` runs daily: `bbt check-updates --write`, then a pull request on `bindings/pyside-bump`. Pull
-requests opened with `GITHUB_TOKEN` start no workflows, so it starts the wheels workflow on the branch itself.
+`.github/workflows/wheels.yml`:
+
+```yaml
+name: Wheels
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:  # the bump workflow starts it on its branch
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+permissions:
+  contents: read
+jobs:
+  wheels:
+    uses: bec-project/bec_binding_tools/.github/workflows/wheels.yml@v0.2.0
+  publish:  # in the binding repo, so PyPI trusted publishing names this workflow
+    needs: wheels
+    if: github.event_name == 'push' && needs.wheels.outputs.built == 'true'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+```
+
+`.github/workflows/bump.yml`:
+
+```yaml
+name: PySide6 bump
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+jobs:
+  bump:
+    uses: bec-project/bec_binding_tools/.github/workflows/bump.yml@v0.2.0
+```
+
+`wheels.yml` plans the matrix, then per version and platform builds, audits, tests, runs abi-check against the
+tested later patches and reports against the newest published wheel, all in the job summary, and uploads the
+wheels and sdists as artifacts. Publishing stays in the binding repository (PyPI, a GitHub release, or
+nothing for a private binding).
+
+`bump.yml` runs `bbt check-updates --write` and opens a pull request on `bindings/pyside-bump`. Pull requests
+opened with `GITHUB_TOKEN` start no workflows, so it starts the binding's `wheels.yml` on the branch itself.
 
 ## Releasing the kit
 
-Change the files, bump `VERSION`, run `python build_support/bbt.py vendor --stamp` and commit `KIT_VERSION`
-with them (the kit's CI fails if the stamp is stale). Then in each binding repository:
-`python build_support/bbt.py vendor --from ../bec_binding_tools`.
+Bump `__version__` in `src/bec_binding_tools/__init__.py`, merge, and push the tag `v<version>`: the release
+workflow publishes to PyPI. Bindings pick up patch releases through `~=0.2.0`; a new minor release is a change
+of the requirement and the workflow tag in each binding.
