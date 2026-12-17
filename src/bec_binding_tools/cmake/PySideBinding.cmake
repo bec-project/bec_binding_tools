@@ -26,10 +26,15 @@ file(STRINGS "${PYSIDE_BINDING_KIT_DIR}/__init__.py" _pyside_kit_line
 string(REGEX REPLACE "^__version__ = \"([^\"]+)\".*" "\\1" PYSIDE_BINDING_KIT_VERSION
     "${_pyside_kit_line}")
 
-# Link only the libraries a binary uses. Qt6::Gui's link interface names libOpenGL and libGLX
-# (GLVND), which the module and most bundled libraries never call and which are not manylinux
-# system libraries. Sub-builds get these flags through pyside_binding_subbuild_cache().
+# OpenGL on Linux: Qt6::Gui's link interface names OpenGL::GL. CMake's default (GLVND) makes that
+# libOpenGL.so.0 and libGLX.so.0, which are not manylinux system libraries and are missing on
+# many systems (libOpenGL is a separate package on Debian and Ubuntu); with LEGACY it is
+# libGL.so.1, which PySide6's own Qt6Gui needs anyway. --as-needed then links only the libraries
+# a binary uses. Sub-builds get both through pyside_binding_subbuild_cache().
 if(UNIX AND NOT APPLE)
+    if(NOT DEFINED OpenGL_GL_PREFERENCE)
+        set(OpenGL_GL_PREFERENCE LEGACY)
+    endif()
     foreach(_pyside_kind EXE SHARED MODULE)
         if(NOT CMAKE_${_pyside_kind}_LINKER_FLAGS MATCHES "--as-needed")
             string(PREPEND CMAKE_${_pyside_kind}_LINKER_FLAGS "-Wl,--as-needed ")
@@ -538,6 +543,7 @@ function(pyside_binding_subbuild_cache out)
     _pyside_cache_entry(CMAKE_INSTALL_LIBDIR STRING "lib")
     _pyside_cache_entry(CMAKE_INSTALL_RPATH STRING "${rpath}")
     _pyside_cache_entry(CMAKE_POSITION_INDEPENDENT_CODE BOOL ON)
+    _pyside_cache_entry(OpenGL_GL_PREFERENCE STRING "${OpenGL_GL_PREFERENCE}")
     foreach(kind EXE SHARED MODULE)
         _pyside_cache_entry(CMAKE_${kind}_LINKER_FLAGS STRING "${CMAKE_${kind}_LINKER_FLAGS}")
     endforeach()
