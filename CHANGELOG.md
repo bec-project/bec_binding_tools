@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v0.2.1 (2026-12-17)
+
+### Bug Fixes
+
+- Check out private submodules with a token the caller passes
+  ([`d7bd179`](https://github.com/bec-project/bec_binding_tools/commit/d7bd17908d2435d615935e03fb233191d02d836c))
+
+
 ## v0.2.0 (2026-12-17)
 
 ### Bug Fixes
