@@ -148,6 +148,9 @@ permissions:
 jobs:
   wheels:
     uses: bec-project/bec_binding_tools/.github/workflows/wheels.yml@v0.2.0
+    # with private submodules, pass a token that can read them:
+    # secrets:
+    #   checkout-token: ${{ secrets.GH_READ_TOKEN }}
   publish:  # in the binding repo, with its CI_PYPI_TOKEN secret, as in the other BEC repositories
     needs: wheels
     if: github.event_name == 'push' && needs.wheels.outputs.built == 'true'
