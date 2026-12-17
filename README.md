@@ -148,13 +148,10 @@ permissions:
 jobs:
   wheels:
     uses: bec-project/bec_binding_tools/.github/workflows/wheels.yml@v0.2.0
-  publish:  # in the binding repo, so PyPI trusted publishing names this workflow
+  publish:  # in the binding repo, with its CI_PYPI_TOKEN secret, as in the other BEC repositories
     needs: wheels
     if: github.event_name == 'push' && needs.wheels.outputs.built == 'true'
     runs-on: ubuntu-24.04
-    environment: pypi
-    permissions:
-      id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -162,6 +159,8 @@ jobs:
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          password: ${{ secrets.CI_PYPI_TOKEN }}
+          attestations: false
           skip-existing: true
 ```
 
@@ -192,6 +191,11 @@ opened with `GITHUB_TOKEN` start no workflows, so it starts the binding's `wheel
 
 ## Releasing the kit
 
-Bump `__version__` in `src/bec_binding_tools/__init__.py`, merge, and push the tag `v<version>`: the release
-workflow publishes to PyPI. Bindings pick up patch releases through `~=0.2.0`; a new minor release is a change
-of the requirement and the workflow tag in each binding.
+As in the other BEC repositories: every push to `main` runs python-semantic-release
+(`.github/workflows/semantic_release.yml`). It derives the version from the Conventional Commits since the last
+tag (`feat` minor, `fix`/`perf` patch; before 1.0 a breaking change raises the minor version), commits it to
+`src/bec_binding_tools/__init__.py`, tags `v<version>`, makes a GitHub release and uploads to PyPI with the
+`CI_PYPI_TOKEN` secret; it pushes with the `CI_DEPLOY_SSH_KEY` deploy key.
+
+Bindings pick up patch releases through `~=0.2.0`; a new minor release is a change of that requirement and of
+the workflow tag in each binding.
