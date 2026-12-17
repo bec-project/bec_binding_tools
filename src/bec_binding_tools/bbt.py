@@ -592,6 +592,32 @@ def newest_wheel(directory: Path, config: dict, version: str) -> Path:
     return wheels[-1]
 
 
+def kit_wheel_env(env: dict[str, str], root: str | None = None) -> str:
+    """$BBT_KIT_WHEEL: build with that bec-binding-tools wheel instead of PyPI's (the kit's own CI).
+
+    A constraint on its exact version (give it a local label, 0.2.0+ci.abc) keeps the resolver
+    from taking a release of the same version from PyPI. root: where the build sees the current
+    directory (/project in the manylinux container); the wheel must then be inside it.
+    Returns the variables as "NAME=value ..." for cibuildwheel."""
+    wheel = os.environ.get("BBT_KIT_WHEEL")
+    if not wheel:
+        return ""
+    path = Path(wheel).resolve()
+    version = path.name.split("-")[1]
+    constraint = Path("build", "bbt-kit-constraint.txt").resolve()
+    constraint.parent.mkdir(parents=True, exist_ok=True)
+    constraint.write_text(f"bec-binding-tools=={version}\n", encoding="utf-8")
+    links, constraint_path = str(path.parent), str(constraint)
+    if root:
+        here = Path.cwd().resolve()
+        links = f"{root}/{path.parent.relative_to(here).as_posix()}"
+        constraint_path = f"{root}/{constraint.relative_to(here).as_posix()}"
+    values = {"UV_FIND_LINKS": links, "UV_BUILD_CONSTRAINT": constraint_path,
+              "UV_CONSTRAINT": constraint_path, "PIP_CONSTRAINT": constraint_path}
+    env.update(values)
+    return " ".join(f"{name}={value}" for name, value in values.items())
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     config = load_config()
     version, out = args.version, Path(args.out).resolve()
@@ -604,8 +630,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                    modules=aqt_modules(config, version), match=match)
     log(f"Qt kit {kit_version(kit)}: {kit}")
     env = dict(os.environ, BBT_PYSIDE_VERSION=version)
-    if os.environ.get("BBT_FIND_LINKS"):  # kit wheels not on PyPI yet (the kit's own CI)
-        env["UV_FIND_LINKS"] = str(Path(os.environ["BBT_FIND_LINKS"]).resolve())
+    kit_wheel_env(env)
     env["CMAKE_PREFIX_PATH"] = os.pathsep.join(
         [str(kit), *filter(None, [os.environ.get("CMAKE_PREFIX_PATH")])])
     if (kit / "conda-meta").is_dir() and sys.platform.startswith("linux"):
@@ -632,12 +657,8 @@ def build_manylinux(config: dict, version: str, out: Path) -> int:
     modules = ("-m " + " ".join(modules)) if modules else ""
     kit = f"/opt/bbt-cache/qt-{version}-aqt"
     env = dict(os.environ)
-    # BBT_FIND_LINKS: a directory of kit wheels inside the project (the kit's own CI); the
-    # container sees the project at /project.
-    links = os.environ.get("BBT_FIND_LINKS")
-    if links:
-        relative = Path(links).resolve().relative_to(Path.cwd().resolve())
-        links = f" UV_FIND_LINKS=/project/{relative.as_posix()}"
+    links = kit_wheel_env({}, root="/project")
+    links = f" {links}" if links else ""
     env.update({
         "CIBW_BUILD": "cp311-manylinux_*" if config["package"]["abi3"] else " ".join(
             f"cp{python.replace('.', '')}-manylinux_*" for python in config["package"]["pythons"]),
@@ -656,7 +677,7 @@ def build_manylinux(config: dict, version: str, out: Path) -> int:
         ),
         "CIBW_ENVIRONMENT_LINUX": (
             f"CMAKE_PREFIX_PATH={kit}/qt BBT_PYSIDE_VERSION={version} "
-            f"QT_QPA_PLATFORM=offscreen{links or ''}"
+            f"QT_QPA_PLATFORM=offscreen{links}"
         ),
         # Qt, libpyside and libshiboken come from the PySide6 wheels: retag, graft nothing.
         "CIBW_REPAIR_WHEEL_COMMAND_LINUX": "auditwheel repair --exclude '*' -w {dest_dir} {wheel}",
