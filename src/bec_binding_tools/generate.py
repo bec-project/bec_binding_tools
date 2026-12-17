@@ -30,7 +30,7 @@ NO_CLANG_HEADERS = "Unable to locate Clang's built-in include directory"
 
 
 def fail(message: str) -> None:
-    print(f"pyside_binding_generate: {message}", file=sys.stderr)
+    print(f"bec_binding_tools.generate: {message}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -215,7 +215,7 @@ def main(argv: list[str]) -> None:
         print(json.dumps(locate()))
         return
     if len(argv) != 2 or argv[0] not in ("list", "generate"):
-        fail("usage: pyside_binding_generate.py locate | list <config> | generate <config>")
+        fail("usage: generate.py locate | list <config> | generate <config>")
     config = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     wrappers = generate(config)
     if argv[0] == "list":

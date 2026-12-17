@@ -6,7 +6,7 @@ pyproject.toml:
     dynamic = ["version", "dependencies"]
 
     [[tool.dynamic-metadata]]
-    provider = { path = "build_support", module = "pyside_binding_metadata" }
+    provider = "bec-binding-tools"
 
 version       <package.version in bindings.toml>.<PySide6 version of the build>, e.g. 0.7.6.12.1
 dependencies  the PySide6 distributions of bindings.toml and shiboken6, pinned by its policy

@@ -51,13 +51,13 @@ def main() -> None:
         modules=[args.package],
         _pyside_call=True,
         is_ci=False,
-        logger=logging.getLogger("pyside_binding_stubs"),
+        logger=logging.getLogger("bec_binding_tools.stubs"),
     )
     generate_pyi(args.package, str(args.dir), options)
 
     module = args.package.rsplit(".", 1)[-1]
     if not (args.dir / f"{module}.pyi").is_file():
-        sys.exit(f"pyside_binding_stubs: no {args.dir / (module + '.pyi')} was written")
+        sys.exit(f"bec_binding_tools.stubs: no {args.dir / (module + '.pyi')} was written")
 
 
 if __name__ == "__main__":

@@ -1,32 +1,24 @@
-"""Imports the kit's scripts, which live in build_support/ and are not a package."""
+"""The kit's modules, imported from src/ (no install needed)."""
 
-import importlib.util
+import importlib
 import sys
 from pathlib import Path
 
 import pytest
 
-KIT = Path(__file__).resolve().parents[1] / "build_support"
-
-
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, KIT / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 @pytest.fixture(scope="session")
 def bbt():
-    return _load("bbt")
+    return importlib.import_module("bec_binding_tools.bbt")
 
 
 @pytest.fixture(scope="session")
 def metadata_provider():
-    return _load("pyside_binding_metadata")
+    return importlib.import_module("bec_binding_tools.metadata")
 
 
 @pytest.fixture(scope="session")
 def generate():
-    return _load("pyside_binding_generate")
+    return importlib.import_module("bec_binding_tools.generate")

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """bbt: build, audit and test PySide6 binding wheels (bec_binding_tools).
 
+Installed with the kit (`pip install bec-binding-tools`, or `uvx --from bec-binding-tools bbt`).
 Run it from a binding repository, the directory with bindings.toml:
 
-    python build_support/bbt.py kit 6.12.1 [--conda | --aqt | --prefix DIR]
-    python build_support/bbt.py build 6.12.1 [--kit DIR] [--manylinux] [--out dist]
-    python build_support/bbt.py sdist 6.12.1 [--out dist]
-    python build_support/bbt.py audit dist/*.whl [--no-import]
-    python build_support/bbt.py test dist/*.whl [--python 3.11 3.14] [--pyside 6.12.1 ...]
-    python build_support/bbt.py abi-check 6.12.0 6.12.1 [--wheel dist/x.whl]
-    python build_support/bbt.py report [OLD.whl] NEW.whl [--baseline pypi]
-    python build_support/bbt.py check-updates [--write] [--summary FILE]
-    python build_support/bbt.py matrix [--changed-from REF]
-    python build_support/bbt.py vendor (--check | --from KIT_CHECKOUT | --stamp)
+    bbt kit 6.12.1 [--conda | --aqt | --prefix DIR]
+    bbt build 6.12.1 [--kit DIR] [--manylinux] [--out dist]
+    bbt sdist 6.12.1 [--out dist]
+    bbt audit dist/*.whl [--no-import]
+    bbt test dist/*.whl [--python 3.11 3.14] [--pyside 6.12.1 ...]
+    bbt abi-check 6.12.0 6.12.1 [--wheel dist/x.whl]
+    bbt report [OLD.whl] NEW.whl [--baseline pypi]
+    bbt check-updates [--write] [--summary FILE]
+    bbt matrix [--changed-from REF]
 
 Python 3.11 or newer, standard library only. Builds and environments use uv; Qt kits come from
 ~/Qt, aqtinstall or conda-forge (micromamba). ELF files are read here, Mach-O files with otool
@@ -46,14 +46,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-KIT_FILES = (
-    "PySideBinding.cmake",
-    "pyside_binding_generate.py",
-    "pyside_binding_stubs.py",
-    "pyside_binding_metadata.py",
-    "bbt.py",
-)
-KIT_GLOBS = ("fixups/*.py", "workflows/*.yml")
 PYSIDE_DISTS = ("PySide6-Essentials", "PySide6-Addons", "shiboken6")
 # Libraries a manylinux wheel may take from the system (PEP 600 policies).
 SYSTEM_LIBS = {
@@ -128,7 +120,10 @@ def host_platform() -> tuple[str, str]:
 # --- bindings.toml ---------------------------------------------------------------------------
 
 DEFAULTS: dict[str, dict[str, Any]] = {
-    "package": {"pin": "patch", "pyside": ["PySide6-Essentials"], "requires": []},
+    # abi3 = false: one wheel per Python of package.pythons, for bindings whose own code needs
+    # the full Python C API (the module is then built without Py_LIMITED_API)
+    "package": {"pin": "patch", "pyside": ["PySide6-Essentials"], "requires": [], "abi3": True,
+                "pythons": ["3.11", "3.12", "3.13", "3.14"]},
     "qt": {"versions": [], "modules": ["Core", "Gui", "Widgets"], "tested-with": [],
            "aqt-modules": []},
     "platforms": {"linux": ["x86_64"], "macos": ["arm64"]},
@@ -153,6 +148,16 @@ def parse_config(text: str, source: str = "bindings.toml") -> dict[str, Any]:
     if config["publish"]["target"] not in ("pypi", "github-release", "none"):
         raise BbtError(f"{source}: publish.target must be pypi, github-release or none")
     return config
+
+
+def aqt_modules(config: dict | None, version: str) -> list[str]:
+    """qt.aqt-modules for one Qt version: "name" always, "name>=6.12" from that version on."""
+    modules = []
+    for entry in (config["qt"]["aqt-modules"] if config else []):
+        name, _, since = entry.partition(">=")
+        if not since or version_key(version) >= version_key(since):
+            modules.append(name.strip())
+    return modules
 
 
 def load_config(root: Path | None = None) -> dict[str, Any]:
@@ -459,6 +464,12 @@ class Wheel:
         return any("-abi3-" in tag for tag in self.tags)
 
     @property
+    def python(self) -> str | None:
+        """3.13 for a cp313-cp313 wheel; None for abi3."""
+        match = re.match(r"cp(\d)(\d+)-cp\d+-", self.tags[0]) if not self.is_abi3 else None
+        return f"{match.group(1)}.{match.group(2)}" if match else None
+
+    @property
     def platform_tags(self) -> list[str]:
         return [tag.split("-")[-1] for tag in self.tags]
 
@@ -534,7 +545,7 @@ def install_conda_kit(version: str) -> Path:
         raise BbtError("--conda needs micromamba, mamba or conda (or BBT_MICROMAMBA)")
     destination = cache_dir() / f"qt-{version}-conda"
     run([mamba, "create", "-y", "-p", destination, "-c", "conda-forge", f"qt6-main={version}",
-         "libgl-devel", "libegl-devel", "libxkbcommon"])
+         "libgl-devel", "libegl-devel", "libxkbcommon", "libvulkan-headers"])
     if kit_version(destination) != version:
         raise BbtError(f"conda-forge gave no Qt {version} kit in {destination}")
     return destination
@@ -557,7 +568,7 @@ def install_aqt_kit(version: str, modules: Sequence[str]) -> Path:
 
 def cmd_kit(args: argparse.Namespace) -> int:
     config = load_config() if Path("bindings.toml").is_file() else None
-    modules = config["qt"]["aqt-modules"] if config else []
+    modules = aqt_modules(config, args.version)
     if args.cache:
         os.environ["BBT_CACHE"] = args.cache
     print(find_kit(args.version, prefix=args.prefix, method=args.method, modules=modules))
@@ -590,9 +601,11 @@ def cmd_build(args: argparse.Namespace) -> int:
     if args.manylinux:
         return build_manylinux(config, version, out)
     kit = find_kit(version, prefix=args.kit, method=args.method,
-                   modules=config["qt"]["aqt-modules"], match=match)
+                   modules=aqt_modules(config, version), match=match)
     log(f"Qt kit {kit_version(kit)}: {kit}")
     env = dict(os.environ, BBT_PYSIDE_VERSION=version)
+    if os.environ.get("BBT_FIND_LINKS"):  # kit wheels not on PyPI yet (the kit's own CI)
+        env["UV_FIND_LINKS"] = str(Path(os.environ["BBT_FIND_LINKS"]).resolve())
     env["CMAKE_PREFIX_PATH"] = os.pathsep.join(
         [str(kit), *filter(None, [os.environ.get("CMAKE_PREFIX_PATH")])])
     if (kit / "conda-meta").is_dir() and sys.platform.startswith("linux"):
@@ -600,21 +613,34 @@ def cmd_build(args: argparse.Namespace) -> int:
         env["LDFLAGS"] = f"{env.get('LDFLAGS', '')} -Wl,-rpath-link,{kit / 'lib'}".strip()
     if sys.platform == "darwin":
         env.setdefault("MACOSX_DEPLOYMENT_TARGET", macos_deployment_target(version))
-    run([uv(), "build", "--wheel", "--out-dir", out, "--python", args.python,
-         "-C", f"build-dir={build_root / ('qt-' + version)}"], env=env)
-    print(newest_wheel(out, config, version))
+    if config["package"]["abi3"] or args.python != sys.executable:
+        pythons = [args.python]
+    else:
+        pythons = config["package"]["pythons"]
+    for python in pythons:
+        tag = "" if config["package"]["abi3"] else "-py" + python.replace(".", "")
+        run([uv(), "build", "--wheel", "--out-dir", out, "--python", python,
+             "-C", f"build-dir={build_root / ('qt-' + version + tag)}"], env=env)
+        print(newest_wheel(out, config, version))
     return 0
 
 
 def build_manylinux(config: dict, version: str, out: Path) -> int:
     """cibuildwheel in the manylinux_2_34 image (the PySide6 6.10+ baseline): clang for
     shiboken's parser, an aqt Qt kit inside the container, the wheel retagged only."""
-    aqt_modules = config["qt"]["aqt-modules"]
-    modules = ("-m " + " ".join(aqt_modules)) if aqt_modules else ""
+    modules = aqt_modules(config, version)
+    modules = ("-m " + " ".join(modules)) if modules else ""
     kit = f"/opt/bbt-cache/qt-{version}-aqt"
     env = dict(os.environ)
+    # BBT_FIND_LINKS: a directory of kit wheels inside the project (the kit's own CI); the
+    # container sees the project at /project.
+    links = os.environ.get("BBT_FIND_LINKS")
+    if links:
+        relative = Path(links).resolve().relative_to(Path.cwd().resolve())
+        links = f" UV_FIND_LINKS=/project/{relative.as_posix()}"
     env.update({
-        "CIBW_BUILD": "cp311-manylinux_*",
+        "CIBW_BUILD": "cp311-manylinux_*" if config["package"]["abi3"] else " ".join(
+            f"cp{python.replace('.', '')}-manylinux_*" for python in config["package"]["pythons"]),
         "CIBW_ARCHS_LINUX": host_platform()[1],
         "CIBW_MANYLINUX_X86_64_IMAGE": "manylinux_2_34",
         "CIBW_MANYLINUX_AARCH64_IMAGE": "manylinux_2_34",
@@ -624,11 +650,13 @@ def build_manylinux(config: dict, version: str, out: Path) -> int:
             # GL, EGL, xkbcommon, fontconfig: Qt6Gui's CMake files and the stub generator
             "dnf install -y clang libxslt mesa-libGL-devel mesa-libEGL-devel libxkbcommon-devel "
             "fontconfig && "
-            f"pipx run aqtinstall install-qt linux desktop {version} {modules} --outputdir {kit}"
+            f"pipx run aqtinstall install-qt linux desktop {version} {modules} --outputdir {kit} && "
+            # the environment below is read before this runs: give the kit a fixed path
+            f"ln -sfn \"$(ls -d {kit}/{version}/* | head -1)\" {kit}/qt"
         ),
         "CIBW_ENVIRONMENT_LINUX": (
-            f"CMAKE_PREFIX_PATH=$(ls -d {kit}/{version}/*) BBT_PYSIDE_VERSION={version} "
-            "QT_QPA_PLATFORM=offscreen"
+            f"CMAKE_PREFIX_PATH={kit}/qt BBT_PYSIDE_VERSION={version} "
+            f"QT_QPA_PLATFORM=offscreen{links or ''}"
         ),
         # Qt, libpyside and libshiboken come from the PySide6 wheels: retag, graft nothing.
         "CIBW_REPAIR_WHEEL_COMMAND_LINUX": "auditwheel repair --exclude '*' -w {dest_dir} {wheel}",
@@ -810,7 +838,7 @@ def python_floor(requires_python: str) -> str:
 
 def import_in_clean_env(wheel: Wheel, import_name: str) -> tuple[bool, str]:
     """Install the wheel with only what it declares into a fresh venv and import it."""
-    python = python_floor(wheel.requires_python)
+    python = wheel.python or python_floor(wheel.requires_python)
     venv = Path(tempfile.mkdtemp(prefix="bbt-import-")) / "venv"
     run([uv(), "venv", "-q", "--python", python, venv])
     run([uv(), "pip", "install", "-q", "--python", venv / "bin" / "python", wheel.path])
@@ -879,7 +907,10 @@ def cmd_test(args: argparse.Namespace) -> int:
     for path in args.wheels:
         wheel = Wheel(path)
         pysides = args.pyside or default_test_versions(config, wheel.pyside_version())
-        for python in args.python or config["test"]["pythons"]:
+        pythons = args.python or config["test"]["pythons"]
+        if wheel.python:  # built for one Python: test it there
+            pythons = [wheel.python]
+        for python in pythons:
             for pyside in pysides:
                 passed, seconds, output = run_tests(config, wheel, python, pyside, args.timeout)
                 last = next((line for line in reversed(output.strip().splitlines()) if line), "")
@@ -1198,86 +1229,6 @@ def cmd_matrix(args: argparse.Namespace) -> int:
     return 0
 
 
-# --- vendor ----------------------------------------------------------------------------------
-
-def kit_files(kit: Path) -> list[str]:
-    names = [name for name in KIT_FILES if (kit / name).is_file()]
-    for pattern in KIT_GLOBS:
-        names += sorted(path.relative_to(kit).as_posix() for path in kit.glob(pattern))
-    return names
-
-
-def vendored_path(repo: Path, name: str) -> Path:
-    """Workflows live in .github/workflows, everything else in build_support/."""
-    if name.startswith("workflows/"):
-        return repo / ".github" / name
-    return repo / "build_support" / name
-
-
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def write_stamp(stamp: Path, version: str, entries: dict[str, str],
-                source: str | None = None) -> None:
-    lines = [f"version = {version}", *([f"source = {source}"] if source else [])]
-    lines += [f"sha256 {value}  {name}" for name, value in sorted(entries.items())]
-    stamp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-def read_stamp(stamp: Path) -> tuple[str, dict[str, str]]:
-    version, entries = "?", {}
-    for line in stamp.read_text(encoding="utf-8").splitlines():
-        if line.startswith("version = "):
-            version = line.split("=", 1)[1].strip()
-        elif line.startswith("sha256 "):
-            value, name = line[len("sha256 "):].split("  ", 1)
-            entries[name] = value
-    return version, entries
-
-
-def cmd_vendor(args: argparse.Namespace) -> int:
-    here = Path(__file__).resolve().parent
-    if args.stamp:  # in the kit repository; the kit's CI checks that this changes nothing
-        version = (here.parent / "VERSION").read_text().strip()
-        entries = {name: digest(here / name) for name in kit_files(here)}
-        write_stamp(here / "KIT_VERSION", version, entries)
-        print(f"stamped kit {version}: {len(entries)} files")
-        return 0
-    repo = Path.cwd()
-    stamp = repo / "build_support" / "KIT_VERSION"
-    if args.source:
-        kit = Path(args.source).expanduser().resolve() / "build_support"
-        version, entries = read_stamp(kit / "KIT_VERSION")
-        changed = [name for name in entries if digest(kit / name) != entries[name]]
-        if changed:
-            raise BbtError(f"{kit} differs from its KIT_VERSION ({', '.join(changed)}); "
-                           "run `bbt vendor --stamp` there first")
-        for name in entries:
-            destination = vendored_path(repo, name)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(kit / name, destination)
-        described = subprocess.run(["git", "-C", str(kit), "describe", "--always", "--dirty",
-                                    "--tags"], capture_output=True, text=True).stdout.strip()
-        write_stamp(stamp, version, entries, f"bec_binding_tools {described or 'unknown'}")
-        print(f"vendored kit {version}: {len(entries)} files")
-        return 0
-    version, entries = read_stamp(stamp)
-    problems = []
-    for name, value in entries.items():
-        path = vendored_path(repo, name)
-        if not path.is_file():
-            problems.append(f"missing {path.relative_to(repo)}")
-        elif digest(path) != value:
-            problems.append(f"changed {path.relative_to(repo)}")
-    if problems:
-        print(f"build_support differs from kit {version}:\n  " + "\n  ".join(problems))
-        print("Change the kit and vendor it again; or keep the edit and say so in the PR.")
-        return 1
-    print(f"build_support matches kit {version} ({len(entries)} files)")
-    return 0
-
-
 # --- command line ----------------------------------------------------------------------------
 
 def parser() -> argparse.ArgumentParser:
@@ -1346,12 +1297,6 @@ def parser() -> argparse.ArgumentParser:
     matrix.add_argument("--changed-from", help="only what bindings.toml changed since REF")
     matrix.set_defaults(func=cmd_matrix)
 
-    vendor = sub.add_parser("vendor", help="copy the kit into this repo or check the copy")
-    what = vendor.add_mutually_exclusive_group(required=True)
-    what.add_argument("--check", action="store_true")
-    what.add_argument("--from", dest="source", help="bec_binding_tools checkout")
-    what.add_argument("--stamp", action="store_true", help="kit repo: write KIT_VERSION")
-    vendor.set_defaults(func=cmd_vendor)
     return main
 
 

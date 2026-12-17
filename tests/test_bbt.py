@@ -209,28 +209,34 @@ def test_findings_markdown_verdict(bbt):
     assert "Audit passed" in bbt.Findings().markdown("Audit")
 
 
-def test_vendor_round_trip(bbt, tmp_path, monkeypatch):
-    kit = tmp_path / "kit"
-    (kit / "build_support" / "workflows").mkdir(parents=True)
-    (kit / "VERSION").write_text("1.2.3\n")
-    for name in bbt.KIT_FILES:
-        source = Path(bbt.__file__).parent / name
-        (kit / "build_support" / name).write_bytes(source.read_bytes())
-    (kit / "build_support" / "workflows" / "wheels.yml").write_text("name: x\n")
-    monkeypatch.setattr(bbt, "__file__", str(kit / "build_support" / "bbt.py"))
-    assert bbt.main(["vendor", "--stamp"]) == 0
-    stamp = (kit / "build_support" / "KIT_VERSION").read_text()
-    assert stamp.startswith("version = 1.2.3\n") and "workflows/wheels.yml" in stamp
+def test_aqt_modules_by_version(bbt):
+    config = bbt.parse_config(
+        '[package]\nname = "x"\nversion = "1"\n'
+        '[qt]\nversions = ["6.11.3"]\naqt-modules = ["qtshadertools", "qtcanvaspainter>=6.12"]\n')
+    assert bbt.aqt_modules(config, "6.11.3") == ["qtshadertools"]
+    assert bbt.aqt_modules(config, "6.12.0") == ["qtshadertools", "qtcanvaspainter"]
+    assert bbt.aqt_modules(None, "6.12.0") == []
 
-    binding = tmp_path / "binding"
-    binding.mkdir()
-    monkeypatch.chdir(binding)
-    assert bbt.main(["vendor", "--from", str(kit)]) == 0
-    assert (binding / ".github" / "workflows" / "wheels.yml").is_file()
-    assert "source = bec_binding_tools" in (binding / "build_support" / "KIT_VERSION").read_text()
-    assert bbt.main(["vendor", "--check"]) == 0
-    (binding / "build_support" / "bbt.py").write_text("# edited\n")
-    assert bbt.main(["vendor", "--check"]) == 1
-    # a kit edited after its stamp is not vendored
-    (kit / "build_support" / "bbt.py").write_text("# edited kit\n")
-    assert bbt.main(["vendor", "--from", str(kit)]) == 2
+
+def test_cmake_module_reads_the_package_version():
+    import bec_binding_tools
+
+    package = Path(bec_binding_tools.__file__).parent
+    cmake = (package / "cmake" / "PySideBinding.cmake").read_text()
+    assert '"${PYSIDE_BINDING_KIT_DIR}/__init__.py"' in cmake
+    assert (package / "generate.py").is_file() and (package / "stubs.py").is_file()
+    assert (package / "fixups" / "dedupe_inherited_overloads.py").is_file()
+
+
+def test_wheel_python_of_a_version_specific_wheel(bbt, tmp_path):
+    def wheel(tag):
+        path = tmp_path / f"x-1.0.6.12.1-{tag}.whl"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("x-1.0.6.12.1.dist-info/WHEEL",
+                             f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}\n")
+            archive.writestr("x-1.0.6.12.1.dist-info/METADATA",
+                             "Metadata-Version: 2.1\nName: x\nVersion: 1.0.6.12.1\n")
+        return bbt.Wheel(path)
+
+    assert wheel("cp313-cp313-linux_x86_64").python == "3.13"
+    assert wheel("cp311-abi3-linux_x86_64").python is None

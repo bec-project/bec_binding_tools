@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(bbt_example LANGUAGES CXX)
 
-include(build_support/PySideBinding.cmake)
+include(PySideBinding)  # from bec-binding-tools, a build requirement
 find_package(Qt6 REQUIRED COMPONENTS Core)
 
 # The library being wrapped, built here and shipped in the wheel next to the module.
