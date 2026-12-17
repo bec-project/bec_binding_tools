@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v0.2.3 (2026-12-17)
+
+### Bug Fixes
+
+- Link OpenGL through libGL on Linux instead of libOpenGL and libGLX
+  ([`d2448c8`](https://github.com/bec-project/bec_binding_tools/commit/d2448c808d2279a1567fe6ead79999f136f041c0))
+
+- Point shiboken 6.10 at clang's built-in headers in the manylinux image
+  ([`eb61e53`](https://github.com/bec-project/bec_binding_tools/commit/eb61e534ffa9579d3da508177412a4bf539e95dc))
+
+
 ## v0.2.2 (2026-12-17)
 
 ### Bug Fixes

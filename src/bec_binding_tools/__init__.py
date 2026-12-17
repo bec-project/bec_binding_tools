@@ -5,4 +5,4 @@ CMake module PySideBinding (pyside_add_binding()), the scikit-build-core metadat
 bec_binding_tools.metadata and the `bbt` command.
 """
 
-__version__ = "0.2.2"  # set by semantic-release from the commits
+__version__ = "0.2.3"  # set by semantic-release from the commits
